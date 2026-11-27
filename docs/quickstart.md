@@ -45,7 +45,7 @@ DEVFIX DOCTOR
 ✓ Docker daemon running
 ✓ Git (git version 2.44.0)
 ✓ LLM_PROVIDER=gemini
-✓ LLM_MODEL=gemini-3.8-flash
+✓ LLM_MODEL=gemini-3.5-flash
 ✓ API credentials configured
 ✓ Rollback storage ready (/Users/.../.devfix/rollbacks)
 ✓ Local telemetry recording enabled
@@ -63,7 +63,7 @@ DevFix supports leading cloud providers and local models. Set credentials in you
 ```bash
 export LLM_PROVIDER="gemini"
 export GEMINI_API_KEY="AIzaSy..."
-# Default model: gemini-3.8-flash
+# Default model: gemini-3.5-flash
 ```
 
 ### DeepSeek

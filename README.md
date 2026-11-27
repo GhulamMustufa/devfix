@@ -15,156 +15,213 @@
 
 ## 🚨 The Problem: "It Works on My Machine"
 
-Every software engineer and open-source contributor knows the frustration: you clone a repository, run the setup commands, and it fails with a cryptic stack trace. Missing environment variables, mismatched Node or Python versions, conflicting lockfiles, or broken build configurations steal hours of productive time.
+Every developer knows the pain: you clone a project, run `npm test` or `pytest`, and it crashes immediately. Missing `.env` variables, wrong Node or Python versions, broken lockfiles, or missing build tools steal hours of your day.
 
-Existing AI code assistants fail here because they simply **generate text and guess**. They leave you to copy-paste error messages back and forth in an endless loop.
+Traditional AI chatbots don't solve this because they only **guess from text**. You're stuck copying and pasting stack traces back and forth in an endless loop.
 
-**DevFix changes that.**
+**DevFix fixes the environment for you.**
 
-DevFix is an autonomous, sandboxed troubleshooting agent. You point it at a broken project and supply a verification command (`npm test`, `pytest`, `npm run build`). DevFix detects your environment, stages your project safely, launches a hardened Docker container, diagnoses the failure, patches files, and **determines success deterministically using your actual verification commands**.
+DevFix is an autonomous troubleshooter. You point it at a broken folder and give it your test command (like `npm test` or `pytest`). DevFix automatically figures out your setup, creates a safe temporary workspace, investigates the crash inside a secure Docker container, patches the broken files, and **proves the fix works using your actual test command**.
 
 ---
 
-## ✨ Key Capabilities
+## 🏗️ System Flow & Architecture
 
-1. **Deterministic Verification:** Unlike agents that self-declare completion, DevFix relies on objective criteria (process return codes, HTTP responses, or multi-step check pipelines). It iterates until your environment genuinely passes.
-2. **Non-Destructive Staging Isolation:** DevFix **never** mounts your real project directory as a writable Docker volume. Repairs happen inside a temporary staging copy. You review a unified diff and must explicitly approve changes before write-back.
-3. **Pre-Commit Rollback Protection:** Before touching any file, DevFix saves an immutable rollback snapshot. Reverting any repair is as simple as running `devfix rollback`.
-4. **Hardened Docker Sandboxing:** Containers execute as a non-root user (`--user 1000:1000`), drop all kernel capabilities (`--cap-drop=ALL`), disable network by default (`--network=none`), and enforce strict CPU and memory limits.
-5. **Deep Environment Detection:** Automatically identifies Node.js (npm, pnpm, yarn, bun, Corepack), Python (pip, uv, Poetry, Pipenv, Conda), version constraints (`.nvmrc`, `engines.node`, `pyproject.toml`), and monorepos (`pnpm-workspace.yaml`, `workspaces` arrays).
-6. **Universal Secret Redaction:** Centralized redaction scrubs API keys, bearer tokens, database URLs, and private keys from prompts, logs, and telemetry.
-7. **Multi-Provider LLM Engine:** Supports Google Gemini (`gemini-3.8-flash`), DeepSeek, OpenAI (`gpt-4o`), Groq, and keyless local models via Ollama (`llama3.2`).
+DevFix operates in a safe, predictable loop. It **never** touches your actual project files while diagnosing.
+
+```mermaid
+flowchart TD
+    Start([Broken Project]) --> FixCmd["devfix fix . --verify 'npm test'"]
+    
+    subgraph Step1["1. Deep Environment Detection"]
+        FixCmd --> Detect["Inspects package.json, lockfiles, Python configs, and monorepos (read-only)"]
+    end
+
+    subgraph Step2["2. Non-Destructive Staging"]
+        Detect --> Stage["Copies project to temporary staging folder<br/>(Secret keys, .env, and .git are never exposed)"]
+    end
+
+    subgraph Step3["3. Hardened Docker Sandbox"]
+        Stage --> Container["Spins up isolated container<br/>• Non-root user (1000:1000)<br/>• No network access by default<br/>• Strict memory & CPU limits"]
+    end
+
+    subgraph Step4["4. Autonomous Agent Loop"]
+        Container --> Agent["AI Agent investigates crash<br/>• Reads files<br/>• Executes test commands<br/>• Applies targeted file patches"]
+        Agent --> Verify{"Verification Command Passes?"}
+        Verify -- "No (Fail)" --> Agent
+    end
+
+    subgraph Step5["5. Developer Review & Safety"]
+        Verify -- "Yes (Success)" --> Diff["Computes Unified Diff<br/>(Shows you line-by-line what changed)"]
+        Diff --> UserChoice{"Approve changes? [y/N]"}
+        UserChoice -- "Rejected / Dry-Run" --> Untouched["Your project stays completely untouched"]
+        UserChoice -- "Approved" --> Snapshot["Saves automatic Rollback Snapshot"]
+        Snapshot --> Apply["Writes changes back to your project cleanly"]
+    end
+```
+
+---
+
+## ✨ Why DevFix is Different
+
+1. **Objective Proof, Not AI Hallucinations:** Most AI tools guess. DevFix runs your real test command (`npm test`, `pytest`, `npm run build`). It only claims success when your tests genuinely pass with an exit code of `0`.
+2. **100% Safe (Non-Destructive):** Repairs run in a disposable staging copy. Your original code is never modified until you inspect the diff and type `y`.
+3. **One-Command Rollback:** If you ever want to undo a fix, run `devfix rollback`. Your project instantly returns to its exact previous state.
+4. **Hardened Docker Security:** Sandboxes run with zero root permissions, dropped system capabilities (`--cap-drop=ALL`), and disabled network (`--network=none` by default) to keep your machine safe.
+5. **Universal Secret Protection:** API keys, database passwords, and tokens are automatically scrubbed from prompts, logs, and trajectories.
+6. **Multi-Model Support:** Works out-of-the-box with **Google Gemini**, **DeepSeek**, **OpenAI**, **Groq**, or **100% free offline models** using **Ollama** on your Mac/Linux machine.
 
 ---
 
 ## 🚀 Quick Start
 
-### Installation
+### 1. Installation
 
-Install DevFix globally via npm:
+Install DevFix globally with npm:
 
 ```bash
 npm install -g devfix
 ```
 
-Verify your setup:
+Check that your system has Node.js and Docker ready:
 
 ```bash
 devfix doctor
 ```
 
-### Configure Your LLM Provider
+### 2. Configure Your AI Provider
 
-Add credentials to your `.env` file or export them in your terminal:
+Choose any AI provider and set your credentials in your `.env` file or export them in your terminal:
 
 ```bash
-# Google Gemini (Recommended)
-export LLM_PROVIDER="gemini"
-export GEMINI_API_KEY="AIzaSy..."
-
-# Or DeepSeek
+# Option A: DeepSeek (Fast & recommended)
 export LLM_PROVIDER="deepseek"
 export LLM_API_KEY="sk-..."
 
-# Or Free / Local via Ollama (No API key needed!)
+# Option B: Google Gemini
+export LLM_PROVIDER="gemini"
+export GEMINI_API_KEY="AIzaSy..."
+
+# Option C: OpenAI
+export LLM_PROVIDER="openai"
+export LLM_MODEL="gpt-4o-mini"
+export LLM_API_KEY="sk-..."
+
+# Option D: 100% Free & Offline via Local Ollama (No API Key Required!)
 export LLM_PROVIDER="ollama"
+export LLM_MODEL="llama3.2"
 ```
 
 ---
 
-## 🛠️ CLI Usage & Examples
+## 🛠️ Everyday Commands
 
-### 1. Inspect a Project (Read-Only)
-Analyze a project's language, runtime version, package manager, and configuration conflicts without running any code:
+### 1. Fix a Broken Project (`devfix fix`)
+Point DevFix at any broken project and tell it how to test for success:
+
+```bash
+# Standard fix: test with npm
+devfix fix ./my-app --verify "npm test"
+
+# Python project: test with pytest
+devfix fix ./my-service --verify "pytest"
+
+# Multi-step check: both build and tests must succeed
+devfix fix ./my-app --verify "npm run build" --verify "npm test"
+
+# Safe Preview: diagnose and show the diff without touching any files
+devfix fix ./my-app --verify "npm test" --dry-run
+
+# Allow downloading new packages from npm / PyPI
+devfix fix ./my-app --verify "npm test" --allow-network
+```
+
+### 2. Inspect a Project Without Running Code (`devfix inspect`)
+Quickly check package managers, runtime versions, and lockfile conflicts in read-only mode:
 
 ```bash
 devfix inspect .
 ```
 
-To output machine-readable JSON:
-
+### 3. Review Diffs & History
 ```bash
-devfix inspect . --json
-```
-
-### 2. Repair a Project (`devfix fix`)
-Point DevFix at any broken project and specify the command that proves it works:
-
-```bash
-# Basic repair with test verification
-devfix fix ./my-app --verify "npm test"
-
-# Multi-step verification (build must succeed AND tests must pass)
-devfix fix ./my-app --verify "npm run build" --verify "npm test"
-
-# Dry-run mode: diagnose and verify in staging without touching host files
-devfix fix ./my-app --verify "npm test" --dry-run
-
-# Allow network access for downloading missing packages
-devfix fix ./my-app --verify "npm test" --allow-network
-
-# Non-interactive approval for CI/CD pipelines
-devfix fix ./my-app --verify "npm test" --yes
-
-# Specify a custom Docker base image
-devfix fix ./backend --verify "pytest" --image python:3.11-slim
-```
-
-### 3. Review Diffs & Repair History
-```bash
-# View recent repairs and rollback availability
+# See past repairs and snapshot IDs
 devfix history
 
-# Inspect file modifications from previous repairs
+# Inspect what files were modified in the last repair
 devfix diff
 ```
 
-### 4. Roll Back Changes
-Instantly revert any repair to its exact pre-repair state:
+### 4. Undo a Repair (`devfix rollback`)
+Restore your project files to the exact state before DevFix touched them:
 
 ```bash
-# List available rollback snapshots
-devfix rollback --list
-
-# Revert the latest repair
+# Undo the latest repair
 devfix rollback
 
-# Revert a specific repair by ID
+# List all saved snapshots
+devfix rollback --list
+
+# Restore a specific snapshot
 devfix rollback devfix-rollback-a1b2c3d4
 ```
 
 ---
 
-## 🔒 Security Model
+## 🎯 Benchmark & Demo Cases
 
-DevFix is engineered with defense-in-depth security:
-- **No Direct Host Mounts:** All repairs run in an isolated temporary staging workspace.
-- **Default Network Isolation:** Sandboxes run with `--network=none` by default.
-- **Dropped Capabilities:** Full `--cap-drop=ALL` with `--security-opt=no-new-privileges=true`.
-- **Sensitive File Exclusion:** `.git`, `.env*` (except `.env.example`), private keys, and cloud credentials are excluded from staging and blocked from tools.
-- **Untrusted Data Defense:** All external files and error messages are wrapped in untrusted data prompts to neutralize prompt injection attacks.
+DevFix includes 10 reproducible benchmark scenarios (`DEV-01` to `DEV-10`) representing common real-world development failures:
 
-For full details, read our [Security Documentation](https://devfix.ghulam-mustafa.com/security).
+| Case ID | Scenario | What Broke | How DevFix Solves It |
+|---|---|---|---|
+| **DEV-01** | Missing OS Library | Build fails: missing system compiler tool | Installs missing package in container |
+| **DEV-02** | Missing Configuration | Crash: `Missing DATABASE_URL` | Inspects `.env.example` and scaffolds `.env` |
+| **DEV-03** | Port Conflict | Crash: `EADDRINUSE: 3000` | Rebinds port or cleans up zombie process |
+| **DEV-04** | Line Ending Mismatch | Shell script fails: Windows `CRLF` syntax | Strips carriage returns and fixes interpreter |
+| **DEV-05** | TypeScript Compiler Error | Build fails: Missing types and compiler config | Installs types and corrects tsconfig |
+| **DEV-06** | Missing Dependency | Crash: `Cannot find module 'cors'` | Adds missing dependency to package.json |
+| **DEV-07** | Configuration Formatting | Crash: Invalid configuration structure | Rewrites configuration file cleanly |
+| **DEV-08** | Export Typo | Crash: `TypeError: math.Add is not a function` | Finds and fixes the case-sensitive typo |
+| **DEV-09** | Broken Build Pipeline | Bundler error: Missing asset entrypoint | Re-links asset references in build script |
+| **DEV-10** | Cascading Syntax Errors | Multi-file compiler and syntax crashes | Iteratively patches each error sequentially |
+
+Try running any case as an interactive demo:
+
+```bash
+devfix demo DEV-02
+```
+
+---
+
+## 🔒 Security First
+
+DevFix is designed from the ground up to protect your workstation:
+* **No Direct Mounts:** Containers never mount your project as writable.
+* **Network Disabled by Default:** Containers run with `--network=none` unless `--allow-network` is provided.
+* **Non-Root Execution:** Sandboxes run under unprivileged user `1000:1000` with dropped capabilities (`--cap-drop=ALL`).
+* **Secrets Stay Secret:** `.env`, `.git`, AWS credentials, and SSH keys are blocked from the AI's tools and logs.
+
+For our full security specifications, visit [Security Documentation](https://devfix.ghulam-mustafa.com/security).
 
 ---
 
 ## 📚 Documentation
 
-Comprehensive guides, architecture diagrams, and tutorials are available on our official documentation site:
+Detailed guides, tutorials, and internal architectural breakdowns are available on our official website:
 
 - 📖 [Official Documentation](https://devfix.ghulam-mustafa.com)
 - 🚀 [Quick Start Guide](https://devfix.ghulam-mustafa.com/quickstart)
 - ⚙️ [CLI Reference](https://devfix.ghulam-mustafa.com/cli-reference)
-- 🏗️ [Architecture Overview](https://devfix.ghulam-mustafa.com/architecture)
-- 🛡️ [Security Model](https://devfix.ghulam-mustafa.com/security)
+- 🏗️ [Architecture Deep Dive](https://devfix.ghulam-mustafa.com/architecture)
+- 🛡️ [Security Specifications](https://devfix.ghulam-mustafa.com/security)
 - ❓ [Frequently Asked Questions](https://devfix.ghulam-mustafa.com/faq)
-- 📊 [Benchmark Evaluation & Historical Evidence](https://devfix.ghulam-mustafa.com/benchmarks)
+- 📊 [Benchmark Results](https://devfix.ghulam-mustafa.com/benchmarks)
 
 ---
 
 ## 🤝 Contributing
 
-We welcome contributions from the community! Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) before submitting pull requests.
+We welcome contributions! Please review [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) before opening a pull request.
 
 ```bash
 # Clone the repository
@@ -174,7 +231,7 @@ cd devfix
 # Install dependencies
 npm install
 
-# Run test suites
+# Run unit test suites
 npm test
 
 # Build documentation
@@ -185,5 +242,5 @@ npm run docs:build
 
 ## 📄 License
 
-DevFix is open-source software released under the [MIT License](LICENSE).  
+DevFix is open-source software licensed under the [MIT License](LICENSE).  
 Copyright © 2024-present Ghulam Mustafa.

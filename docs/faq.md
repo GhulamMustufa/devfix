@@ -51,7 +51,7 @@ DevFix also checks if files were edited after the repair before rolling back, pr
 
 ### What LLM providers can I use?
 DevFix supports:
-- **Google Gemini:** `LLM_PROVIDER="gemini"` with `gemini-3.8-flash` (recommended).
+- **Google Gemini:** `LLM_PROVIDER="gemini"` with `gemini-3.5-flash` (recommended).
 - **DeepSeek:** `LLM_PROVIDER="deepseek"` with `deepseek-chat`.
 - **OpenAI:** `LLM_PROVIDER="openai"` with `gpt-4o` or `gpt-4o-mini`.
 - **Groq:** `LLM_PROVIDER="groq"` with `llama-3.3-70b-versatile`.
