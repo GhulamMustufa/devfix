@@ -98,6 +98,60 @@ export function redactString(str, extraSecrets = []) {
   // Slack tokens
   scrubbed = scrubbed.replace(/\bxox[baprs]-[A-Za-z0-9-]{10,}/g, 'xox-[REDACTED]');
 
+
+  // 4b. Stripe-style live/test keys, GitLab PATs, JWTs, Slack webhooks
+  scrubbed = scrubbed.replace(/\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{8,}/g, '[REDACTED]');
+  scrubbed = scrubbed.replace(/\bglpat-[A-Za-z0-9_-]{8,}/g, 'glpat-[REDACTED]');
+  scrubbed = scrubbed.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}/g, '[REDACTED_JWT]');
+  scrubbed = scrubbed.replace(
+    /https:\/\/hooks\.slack\.com\/services\/[^\s"'\\]+/g,
+    'https://hooks.slack.com/services/[REDACTED]'
+  );
+
+  // 4c. Authorization header values (any scheme, or a bare token)
+  scrubbed = scrubbed.replace(
+    /(authorization\s*:\s*["']?)(?:Bearer|Basic|Token)?\s*[^\s"',}]+/gi,
+    '$1[REDACTED]'
+  );
+
+  // 4d. Secret-looking query-string values (?api_key=... / &token=...)
+  scrubbed = scrubbed.replace(
+    /([?&](?:api_key|apikey|access_token|auth_token|token|secret|password|passwd|auth)=)[^&\s"'\\]+/gi,
+    '$1[REDACTED]'
+  );
+
+  // 4e. JSON / JS-object string values under sensitive keys,
+  // e.g. {"password": "..."} or { apiKey: '...' } inside a larger string.
+  scrubbed = scrubbed.replace(
+    /(["']?[A-Za-z0-9_-]*(?:password|passwd|passphrase|api[_-]?key|secret|token|private[_-]?key|credential)["']?\s*:\s*")([^"]*)(")/gi,
+    '$1[REDACTED]$3'
+  );
+  scrubbed = scrubbed.replace(
+    /(["']?[A-Za-z0-9_-]*(?:password|passwd|passphrase|api[_-]?key|secret|token|private[_-]?key|credential)["']?\s*:\s*')([^']*)(')/gi,
+    '$1[REDACTED]$3'
+  );
+
+  // 4f. Mid-line KEY=value assignments for sensitive uppercase names,
+  // e.g. `run API_KEY=... ./app` or `const x = 1; TOKEN=...;`.
+  // Only literal-looking values are scrubbed: placeholders and references
+  // such as process.env.X are left readable.
+  scrubbed = scrubbed.replace(
+    /\b((?:[A-Z][A-Z0-9]*_)*(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|AUTH_KEY|PRIVATE_KEY|ACCESS_KEY|CREDENTIAL|DSN)(?:_[A-Z0-9]+)*\s*=\s*)(["']?)([^\s"',;]+)(["']?)/g,
+    (match, prefix, openQuote, value, closeQuote) => {
+      if (
+        !value ||
+        value === '[REDACTED]' ||
+        value.startsWith('your_') ||
+        value.startsWith('<') ||
+        value.startsWith('process.env') ||
+        value.startsWith('${')
+      ) {
+        return match;
+      }
+      return `${prefix}${openQuote}[REDACTED]${closeQuote}`;
+    }
+  );
+
   // 5. URLs with embedded user:password credentials
   scrubbed = scrubbed.replace(
     /((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis(?:s)?|amqp(?:s)?|https?):\/\/)([^:\s/@"']+):([^@\s/"']+)@/gi,

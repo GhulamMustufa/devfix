@@ -7,7 +7,7 @@ Get up and running with DevFix in just a few minutes.
 ## 1. Prerequisites
 
 Before installing DevFix, make sure you have:
-- **Node.js:** v18.0.0 or higher.
+- **Node.js:** v20.0.0 or higher.
 - **Docker:** Docker Desktop or Docker Engine running locally.
 - **API Key:** An API key for an LLM provider (Gemini, DeepSeek, OpenAI, Groq) or a local Ollama instance.
 
@@ -15,11 +15,16 @@ Before installing DevFix, make sure you have:
 
 ## 2. Installation
 
-Install DevFix globally using npm:
+For the latest code, install from GitHub (repo version 1.1.0):
 
 ```bash
-npm install -g devfix
+git clone https://github.com/GhulamMustufa/devfix.git
+cd devfix
+npm install
+npm link
 ```
+
+> **npm note:** the npm package may lag this repo (last verified `1.0.2` on 2026-11-12; `1.1.0` not yet published). `npm install -g devfix` / `npx devfix` may give the older version. Check `devfix --version`.
 
 Verify your installation:
 

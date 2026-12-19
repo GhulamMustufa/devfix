@@ -93,7 +93,7 @@ graph TD
 ---
 
 ### Layer 5: Secret Redaction & Prompt Injection Guardrails
-- **Universal Redaction:** `Redactor.js` scrubs API keys (OpenAI, Gemini, DeepSeek, Anthropic, AWS, GitHub, Slack, Groq), bearer tokens, private keys (`BEGIN PRIVATE KEY`), database connection strings, and `.env` assignments.
+- **Redaction of known formats:** `Redactor.js` scrubs API keys (OpenAI, Gemini, DeepSeek, Anthropic, AWS, GitHub, Slack, Groq), bearer tokens, private keys (`BEGIN PRIVATE KEY`), database connection strings, and `.env` assignments.
 - **Sanitized Verifier Outputs:** Verifier outputs and error messages are sanitized before entering LLM prompts and telemetry logs.
 - **Untrusted Data Prompt Wrapping:** All project contents and error messages are wrapped in untrusted data headers:
   ```

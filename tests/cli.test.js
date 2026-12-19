@@ -40,7 +40,7 @@ test('CLI Interface', async (t) => {
       assert.fail('Should have thrown error for missing --verify');
     } catch (e) {
       assert.strictEqual(e.code, 1);
-      assert(e.stderr.includes("error: required option '--verify <command>' not specified"));
+      assert(e.stderr.includes("Missing --verify <command>"));
     }
   });
 

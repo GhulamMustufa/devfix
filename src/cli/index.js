@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { program } from 'commander';
+import { program, Option } from 'commander';
 import ora from 'ora';
 import chalk from 'chalk';
 import fs from 'fs';
@@ -14,6 +14,7 @@ import { execSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import readline from 'readline/promises';
 import { StagingWorkspace } from '../workspace/Staging.js';
+import { loadTestStub, ScriptedProvider, LocalStubSandbox } from './testStub.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -74,9 +75,10 @@ process.on('SIGINT', () => {
 });
 
 // Run Agent
-async function runAgent(sandbox, verifierConfig, spinner, initialFailure, projectContext, isQuiet = false) {
+async function runAgent(sandbox, verifierConfig, spinner, initialFailure, projectContext, isQuiet = false, stub = null) {
   const controller = new AgentController({
-    maxIterations: 15,
+    maxIterations: stub?.maxIterations || 15,
+    ...(stub ? { provider: new ScriptedProvider(stub) } : {}),
     SandboxClass: class extends DockerSandbox {
       constructor(options) {
         super(options);
@@ -169,10 +171,32 @@ function collectVerifyCommands(val, prev) {
   return [...prev, val];
 }
 
+// Turn raw sandbox-start failures (spawn docker ENOENT, daemon down) into
+// easy guidance. If the API key is also missing, say both things at once
+// so the user does not fix Docker only to hit the next wall.
+function friendlySandboxError(e, { checkApiKey = true } = {}) {
+  const raw = (e && e.message) || String(e);
+  const dockerUnavailable =
+    (e && e.code === 'ENOENT') ||
+    /spawn docker|docker.*not found|Cannot connect to the Docker daemon|docker daemon|Is the docker daemon running/i.test(raw);
+  if (!dockerUnavailable) return raw;
+  let message =
+    'Docker is not available. Please install Docker and make sure it is running, ' +
+    'then run `devfix doctor` to check your setup.';
+  if (checkApiKey) {
+    const { providerType, apiKey, baseURL } = resolveProviderConfig();
+    if (!apiKey && !isLocalOrKeylessProvider(providerType, baseURL)) {
+      message +=
+        ' Also, no API key is set yet: set LLM_API_KEY or GEMINI_API_KEY before running fix/demo.';
+    }
+  }
+  return message;
+}
+
 program
   .command('fix <project>')
   .description('Troubleshoot and fix a local project directory in an isolated staging sandbox')
-  .requiredOption(
+  .option(
     '--verify <command>',
     'Command to deterministically verify success (specify multiple times for multi-check verification)',
     collectVerifyCommands
@@ -181,11 +205,25 @@ program
   .option('-y, --yes', 'Automatically approve applying verified staging changes back to the original project')
   .option('--allow-network', 'Allow container network access during repair (default: disabled via --network=none)')
   .option('--image <image>', 'Docker base image override (default: auto-detected based on project runtime)')
-  .option('--diff', 'Display full file differences after repair')
+  .option('--diff', 'Show the full staging diff before anything is applied (always shown before the interactive approval prompt; --diff also shows it with --yes/--dry-run)')
+  .option('--allow-env-create', 'Allow creating a brand-new .env in the original project if it has none (an existing .env is never overwritten; --yes alone never creates .env)')
   .option('--no-telemetry', 'Opt out of telemetry logging for this run')
   .option('--json', 'Output repair results and metadata in machine-readable JSON format')
+  .addOption(new Option('--test-stub <file>', 'TEST ONLY: deterministic scripted provider + local staging shell instead of Docker/LLM').hideHelp())
   .action(async (project, options) => {
     const isJson = Boolean(options.json);
+    if (!project) {
+      const msg = 'Missing <project>: tell DevFix which project folder to fix, e.g. `devfix fix . --verify "npm test"`';
+      if (isJson) console.log(JSON.stringify({ success: false, error: msg }));
+      else console.error(chalk.red(`✗ Error: ${msg}`));
+      process.exit(1);
+    }
+    if (!options.verify) {
+      const msg = 'Missing --verify <command>: give the command that proves the fix, e.g. --verify "npm test"';
+      if (isJson) console.log(JSON.stringify({ success: false, error: msg }));
+      else console.error(chalk.red(`✗ Error: ${msg}`));
+      process.exit(1);
+    }
 
     if (!isJson) {
       console.log(chalk.cyan.bold('DEVFIX'));
@@ -213,6 +251,20 @@ program
         console.error(chalk.red(`✗ Error: Path is not a directory (${absPath})`));
       }
       process.exit(2);
+    }
+
+    let stub = null;
+    if (options.testStub) {
+      try {
+        stub = loadTestStub(options.testStub, absPath);
+      } catch (e) {
+        if (isJson) {
+          console.log(JSON.stringify({ success: false, error: e.message }));
+        } else {
+          console.error(chalk.red(`✗ Error: ${e.message}`));
+        }
+        process.exit(2);
+      }
     }
 
     const { ProjectDetector } = await import('../project/Detector.js');
@@ -250,7 +302,9 @@ program
         ? `${projectContext.packageManager}${projectContext.lockfile ? ` via ${projectContext.lockfile}` : ''}`
         : 'Unknown';
       console.log(`Runtime:  ${chalk.cyan(runtimeDisplay)} (package manager: ${chalk.cyan(pmDisplay)})`);
-      console.log(`Sandbox:  Docker isolated (image=${chalk.cyan(selectedImage)}${options.image ? ' [user override]' : ''}, non-root, --cap-drop=ALL, network=${allowNetwork ? chalk.yellow('enabled') : chalk.green('none')})`);
+      console.log(stub
+        ? chalk.yellow('Sandbox:  TEST STUB local shell in staging (no Docker isolation)')
+        : `Sandbox:  Docker isolated (image=${chalk.cyan(selectedImage)}${options.image ? ' [user override]' : ''}, non-root, --cap-drop=ALL, network=${allowNetwork ? chalk.yellow('enabled') : chalk.green('none')})`);
       const verifyDisplay = Array.isArray(options.verify) ? options.verify.join(' && ') : options.verify;
       console.log(`Verifier: ${chalk.magenta(verifyDisplay)}`);
       if (projectContext?.conflicts && projectContext.conflicts.length > 0) {
@@ -271,15 +325,21 @@ program
 
     const spinner = createSpinner('Initializing secure sandbox...', isJson);
     
-    const sandbox = new DockerSandbox({
-      hostMountPath: stagingInfo.stagingPath,
-      allowNetwork,
-      image: selectedImage,
-    });
+    const sandbox = stub
+      ? new LocalStubSandbox({
+          hostMountPath: stagingInfo.stagingPath,
+          defaultTimeout: stub.defaultTimeoutMs || 10000,
+        })
+      : new DockerSandbox({
+          hostMountPath: stagingInfo.stagingPath,
+          allowNetwork,
+          image: selectedImage,
+        });
 
     let result;
     let diff = null;
     let appliedInfo = null;
+    let applyError = null;
 
     try {
       try {
@@ -287,10 +347,11 @@ program
         stopSpinner(spinner, true, 'Sandbox initialized', isJson);
       } catch (e) {
         stopSpinner(spinner, false, 'Failed to initialize sandbox', isJson);
+        const message = friendlySandboxError(e, { checkApiKey: !stub });
         if (isJson) {
-          console.log(JSON.stringify({ success: false, error: e.message }));
+          console.log(JSON.stringify({ success: false, error: message }));
         } else {
-          console.error(chalk.red(e.message));
+          console.error(chalk.red(message));
         }
         process.exitCode = 4;
         return;
@@ -307,14 +368,14 @@ program
                 type: 'process',
                 command: cmd,
                 expectedExitCode: 0,
-                timeoutMs: 15000,
+                timeoutMs: stub?.verifierTimeoutMs || 15000,
               })),
             }
           : {
               type: 'process',
               command: verifyCommands[0],
               expectedExitCode: 0,
-              timeoutMs: 15000,
+              timeoutMs: stub?.verifierTimeoutMs || 15000,
             };
 
       const contextSummary = [
@@ -339,7 +400,8 @@ program
           agentSpinner,
           'Environment repair requested via fix command',
           contextSummary,
-          isJson
+          isJson,
+          stub
         );
         stopSpinner(
           agentSpinner,
@@ -362,22 +424,70 @@ program
         const savedPaths = await runLogger.save(result);
         diff = await staging.computeDiff();
 
+        let diffShown = false;
         if (result.finalStatus === 'SUCCESS' && diff.hasChanges) {
+          // Trust rule: the user always sees the diff BEFORE approving.
+          // With --yes there is no prompt, so the diff prints only with --diff.
+          if (!isJson && (!options.yes || options.diff)) {
+            console.log('\n' + chalk.bold('STAGING DIFF'));
+            console.log(StagingWorkspace.formatDiff(diff) + '\n');
+            diffShown = true;
+          }
+
           if (options.dryRun) {
             if (!isJson) console.log(chalk.yellow('\nDry-run mode: original project was NOT modified.'));
           } else {
+            const interactive = !isJson && process.stdin.isTTY && process.stdout.isTTY;
             let approved = Boolean(options.yes);
-            if (!approved && !isJson && process.stdin.isTTY && process.stdout.isTTY) {
+            if (!approved && interactive) {
               approved = await promptApproval(
-                chalk.yellow(`\nApply these verified changes to ${absPath}? [y/N] `)
+                chalk.yellow(`Apply these verified changes to ${absPath}? [y/N] `)
+              );
+            }
+
+            // Creating a new .env needs its own explicit consent.
+            // --yes alone is never enough; non-interactive runs need --allow-env-create.
+            let allowEnvCreate = Boolean(options.allowEnvCreate);
+            if (approved && !allowEnvCreate && interactive && diff.added.includes('.env') && !fs.existsSync(path.join(absPath, '.env'))) {
+              // The consent prompt refers to key names "shown above", so the
+              // diff must actually be on screen first. With --yes and no
+              // --diff it has not been printed yet: force-print it now
+              // (.env values are redacted to key names in the diff).
+              if (!diffShown) {
+                console.log('\n' + chalk.bold('STAGING DIFF'));
+                console.log(StagingWorkspace.formatDiff(diff) + '\n');
+                diffShown = true;
+              }
+              allowEnvCreate = await promptApproval(
+                chalk.yellow(`DevFix created a new .env in staging (key names shown above, values hidden). Create it in ${absPath}? An existing .env is never overwritten. [y/N] `)
               );
             }
 
             if (approved) {
-              appliedInfo = await staging.applyChanges({ approved: true });
-              if (!isJson) {
-                console.log(chalk.green(`✓ Changes applied to ${absPath}`));
-                console.log(chalk.gray(`Rollback ID: ${appliedInfo.rollbackId} (restore with: devfix rollback ${appliedInfo.rollbackId})`));
+              try {
+                appliedInfo = await staging.applyChanges({ approved: true, allowEnvCreate });
+              } catch (e) {
+                // Apply failures (unsafe symlink, partial write, ...) must be
+                // a clean error + exit 1, never an uncaught stack trace.
+                // applyChanges already rolled back any partial writes.
+                applyError = e;
+                if (!isJson) {
+                  console.error(chalk.red(`✗ Failed to apply changes: ${e.message}`));
+                  if (e.rolledBack) {
+                    console.log(chalk.yellow('Partial changes were automatically rolled back; original project restored.'));
+                  }
+                }
+              }
+              if (!isJson && appliedInfo) {
+                if (appliedInfo.applied) {
+                  console.log(chalk.green(`✓ Changes applied to ${absPath}`));
+                  console.log(chalk.gray(`Rollback ID: ${appliedInfo.rollbackId} (restore with: devfix rollback ${appliedInfo.rollbackId})`));
+                } else {
+                  console.log(chalk.yellow('No changes were applied to the original project.'));
+                }
+                (appliedInfo.skippedSensitive || []).forEach((skipped) =>
+                  console.log(chalk.yellow(`⚠ Skipped ${skipped.path}: ${skipped.reason}`))
+                );
               }
             } else if (!isJson) {
               console.log(
@@ -389,11 +499,13 @@ program
 
         if (isJson) {
           const jsonReport = {
-            success: result.finalStatus === 'SUCCESS',
+            success: result.finalStatus === 'SUCCESS' && !applyError,
+            applyError: applyError ? applyError.message : null,
             project: absPath,
             status: result.finalStatus,
             dryRun: Boolean(options.dryRun),
-            applied: appliedInfo ? true : false,
+            applied: appliedInfo ? Boolean(appliedInfo.applied) : false,
+            skippedSensitive: appliedInfo?.skippedSensitive || [],
             rollbackId: appliedInfo ? appliedInfo.rollbackId : null,
             environment: {
               language: projectContext?.language || 'Unknown',
@@ -421,15 +533,17 @@ program
           displayTelemetry(result);
           if (savedPaths?.md) console.log(`\nTrajectory: ${savedPaths.md}`);
 
-          console.log('\n' + chalk.bold('STAGING DIFF'));
-          console.log(StagingWorkspace.formatDiff(diff) + '\n');
+          if (!diffShown) {
+            console.log('\n' + chalk.bold('STAGING DIFF'));
+            console.log(StagingWorkspace.formatDiff(diff) + '\n');
+          }
 
           if (result.finalStatus !== 'SUCCESS') {
             console.log(chalk.yellow('Verification did not pass — original project left untouched.'));
           }
         }
 
-        process.exitCode = result.finalStatus === 'SUCCESS' ? 0 : 1;
+        process.exitCode = !applyError && result.finalStatus === 'SUCCESS' ? 0 : 1;
       } else {
         process.exitCode = 5;
       }
@@ -608,6 +722,25 @@ program
     const { ProjectFormatter } = await import('../project/Formatter.js');
 
     const isJson = Boolean(options.json);
+    let stat;
+    try {
+      stat = await fs.promises.stat(absPath);
+    } catch (e) {
+      if (isJson) {
+        console.log(JSON.stringify({ success: false, error: `Path does not exist: ${absPath}` }));
+      } else {
+        console.error(chalk.red(`✗ Error: Path does not exist (${absPath})`));
+      }
+      process.exit(2);
+    }
+    if (!stat.isDirectory()) {
+      if (isJson) {
+        console.log(JSON.stringify({ success: false, error: `Path is not a directory: ${absPath}` }));
+      } else {
+        console.error(chalk.red(`✗ Error: Path is not a directory (${absPath})`));
+      }
+      process.exit(2);
+    }
     const spinner = createSpinner('Inspecting project...', isJson);
     try {
       const context = await ProjectDetector.inspect(absPath);
@@ -658,7 +791,7 @@ program
       stopSpinner(spinner, true, 'Sandbox initialized with benchmark state');
     } catch (e) {
       stopSpinner(spinner, false, 'Failed to initialize benchmark sandbox');
-      console.error(chalk.red(e.message));
+      console.error(chalk.red(friendlySandboxError(e)));
       process.exit(4);
     }
 
@@ -689,20 +822,21 @@ program
 
 program
   .command('benchmark')
-  .description('Run the 10-case Hackathon Benchmark')
+  .description('Run the 10-case Hackathon Benchmark (exit 0 on partial verified success, e.g. 3/5; nonzero when zero cases verify due to a crash such as Docker being unavailable)')
   .option('--case <id>', 'Run a specific case')
   .option('--allow-network', 'Allow container network access during benchmark runs (default: disabled)')
   .action(async (options) => {
     const { BenchmarkRunner } = await import('../benchmark/Runner.js');
     try {
-      const output = await BenchmarkRunner.evaluate(
+      const outcome = await BenchmarkRunner.evaluate(
         DEMO_CASES,
         options.case,
         createSpinner,
         stopSpinner,
         { allowNetwork: Boolean(options.allowNetwork) }
       );
-      console.log('\n' + output);
+      console.log('\n' + (typeof outcome === 'string' ? outcome : outcome.report));
+      process.exitCode = typeof outcome === 'string' ? 0 : outcome.exitCode;
     } catch (e) {
       console.error(chalk.red(`✗ Benchmark failed: ${e.message}`));
       process.exit(1);

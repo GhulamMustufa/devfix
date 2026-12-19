@@ -6,6 +6,21 @@ import { Metrics } from './Metrics.js';
 import { randomBytes } from 'crypto';
 import chalk from 'chalk';
 
+/**
+ * Benchmark exit-code policy: partial verified success (e.g. 3/5) exits 0
+ * even if other cases crashed; zero verified repairs where at least one
+ * case crashed (e.g. Docker unavailable) exits nonzero so CI cannot
+ * mistake a crashed run for a pass. Zero verified with no crash (the
+ * agent genuinely failed every case) keeps exit 0 — the report carries
+ * the result.
+ */
+export function benchmarkExitCode(results) {
+  if (!Array.isArray(results) || results.length === 0) return 1;
+  const verified = results.filter((r) => r.finalStatus === 'SUCCESS').length;
+  if (verified > 0) return 0;
+  return results.some((r) => r.finalStatus === 'CRASH') ? 1 : 0;
+}
+
 export class BenchmarkRunner {
   static async evaluate(cases, selectedCaseId = null, createSpinner, stopSpinner, options = {}) {
     const runId = randomBytes(4).toString('hex');
@@ -93,9 +108,16 @@ export class BenchmarkRunner {
 
     console.log('\nGenerating benchmark report...');
     const metrics = Metrics.calculate(results);
-    const reportOutput = Reporter.generateTerminalReport(results, metrics, runId);
-    await Reporter.saveReports(results, metrics, runId);
+    let reportOutput = Reporter.generateTerminalReport(results, metrics, runId);
+    const reportPaths = await Reporter.saveReports(results, metrics, runId);
+    reportOutput += `\nReport written to: ${reportPaths.jsonPath}\nHuman-readable report: ${reportPaths.mdPath}`;
 
-    return reportOutput;
+    return {
+      report: reportOutput,
+      exitCode: benchmarkExitCode(results),
+      results,
+      metrics,
+      reportPaths,
+    };
   }
 }

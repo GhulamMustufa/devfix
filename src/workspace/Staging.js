@@ -2,6 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
 import { createHash, randomBytes } from 'crypto';
+import { redactString } from '../security/Redactor.js';
 
 const DEFAULT_ROLLBACK_ROOT = path.join(os.homedir(), '.devfix', 'rollbacks');
 const MAX_TEXT_DIFF_BYTES = 256 * 1024;
@@ -20,6 +21,7 @@ const SENSITIVE_DIR_NAMES = new Set([
   '.gnupg',
   '.gcp',
   '.docker',
+  '.kube',
 ]);
 
 const SENSITIVE_EXACT_NAMES = new Set([
@@ -32,6 +34,11 @@ const SENSITIVE_EXACT_NAMES = new Set([
   'id_dsa',
   'id_ecdsa',
   'credentials.json',
+  'token.json',
+  '.envrc',
+  'secrets.yaml',
+  'secrets.yml',
+  'secrets.json',
 ]);
 
 export function isSensitiveWorkspacePath(relPath) {
@@ -68,10 +75,19 @@ export function isSensitiveWorkspacePath(relPath) {
     return true;
   }
 
+  // Keystores
+  if (lower.endsWith('.keystore')) {
+    return true;
+  }
+
   // Cloud / service account credentials JSON
   if (
     lower.endsWith('.json') &&
-    (lower.includes('service-account') || lower.includes('service_account') || lower.includes('credentials'))
+    (lower.includes('service-account') ||
+      lower.includes('service_account') ||
+      lower.includes('credentials') ||
+      lower.startsWith('firebase-adminsdk') ||
+      lower.startsWith('gcp-key'))
   ) {
     return true;
   }
@@ -120,6 +136,22 @@ function buildLineDiff(relPath, beforeText, afterText) {
   return lines.join('\n');
 }
 
+// Patch preview for sensitive files: key names only, never values.
+function buildRedactedSensitivePatch(relPath, text) {
+  const lines = [`--- a/${relPath}`, `+++ b/${relPath}`, '(sensitive file — values hidden, key names only)'];
+  const keys = [];
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/);
+    if (m) keys.push(m[1]);
+  }
+  if (keys.length === 0) {
+    lines.push('+ (content hidden)');
+  } else {
+    keys.forEach((k) => lines.push(`+${k}=<redacted>`));
+  }
+  return lines.join('\n');
+}
+
 export class StagingWorkspace {
   constructor(options = {}) {
     this.projectPath = path.resolve(options.projectPath);
@@ -148,7 +180,7 @@ export class StagingWorkspace {
     }
 
     this.stagingPath = await fs.mkdtemp(path.join(os.tmpdir(), 'devfix-stage-'));
-    await fs.chmod(this.stagingPath, 0o755);
+    await fs.chmod(this.stagingPath, 0o700);
     this.realStagingPath = await fs.realpath(this.stagingPath);
 
     await this._copyDirectorySafe(this.realProjectPath, this.realStagingPath, '');
@@ -187,6 +219,15 @@ export class StagingWorkspace {
         if (!isPathInside(this.realProjectPath, targetReal)) {
           this.blockedSymlinks.push(relPath.split(path.sep).join('/'));
           continue;
+        }
+        // An innocent-looking name must not smuggle a sensitive file
+        // (e.g. innocent.txt -> .env) into staging.
+        if (!this.includeSensitive) {
+          const targetRel = path.relative(this.realProjectPath, targetReal);
+          if (targetRel && isSensitiveWorkspacePath(targetRel)) {
+            this.blockedSymlinks.push(relPath.split(path.sep).join('/'));
+            continue;
+          }
         }
         // Only copy relative symlinks that stay inside project
         const relTarget = path.isAbsolute(linkTarget)
@@ -271,7 +312,12 @@ export class StagingWorkspace {
           if (cur.type === 'file' && cur.size <= MAX_TEXT_DIFF_BYTES) {
             const buf = await fs.readFile(path.join(this.realStagingPath, ...relPath.split('/')));
             if (!isLikelyBinary(buf)) {
-              patches.push(buildLineDiff(relPath, '', buf.toString('utf8')));
+              // Sensitive files (e.g. a newly created .env): key names only, never values.
+              patches.push(
+                isSensitiveWorkspacePath(relPath)
+                  ? buildRedactedSensitivePatch(relPath, buf.toString('utf8'))
+                  : buildLineDiff(relPath, '', buf.toString('utf8'))
+              );
             }
           }
         }
@@ -282,16 +328,20 @@ export class StagingWorkspace {
           modified.push(relPath);
           if (cur.type === 'file' && prev.type === 'file' && cur.size <= MAX_TEXT_DIFF_BYTES) {
             const stagedBuf = await fs.readFile(path.join(this.realStagingPath, ...relPath.split('/')));
-            const origPath = path.join(this.realProjectPath, ...relPath.split('/'));
-            let origText = '';
-            try {
-              const origBuf = await fs.readFile(origPath);
-              if (!isLikelyBinary(origBuf) && !isLikelyBinary(stagedBuf)) {
-                origText = origBuf.toString('utf8');
-                patches.push(buildLineDiff(relPath, origText, stagedBuf.toString('utf8')));
+            if (isSensitiveWorkspacePath(relPath)) {
+              if (!isLikelyBinary(stagedBuf)) {
+                patches.push(buildRedactedSensitivePatch(relPath, stagedBuf.toString('utf8')));
               }
-            } catch {
-              // ignore if original unreadable
+            } else {
+              const origPath = path.join(this.realProjectPath, ...relPath.split('/'));
+              try {
+                const origBuf = await fs.readFile(origPath);
+                if (!isLikelyBinary(origBuf) && !isLikelyBinary(stagedBuf)) {
+                  patches.push(buildLineDiff(relPath, origBuf.toString('utf8'), stagedBuf.toString('utf8')));
+                }
+              } catch {
+                // ignore if original unreadable
+              }
             }
           }
         }
@@ -344,13 +394,16 @@ export class StagingWorkspace {
     }
     if (diff.patches.length > 0) {
       lines.push('');
-      lines.push(diff.patches.join('\n\n'));
+      lines.push(redactString(diff.patches.join('\n\n')));
     }
     return lines.join('\n');
   }
 
-  async _resolveSafeProjectTarget(relPath) {
-    if (!this.includeSensitive && isSensitiveWorkspacePath(relPath)) {
+  async _resolveSafeProjectTarget(relPath, { allowEnvCreate = false } = {}) {
+    // Narrow exception: creating a brand-new root .env with explicit consent.
+    // Every other sensitive path stays blocked.
+    const envCreatePath = allowEnvCreate && relPath === '.env';
+    if (!this.includeSensitive && !envCreatePath && isSensitiveWorkspacePath(relPath)) {
       throw new Error(`Refusing to modify sensitive path in original project: ${relPath}`);
     }
     const parts = relPath.split('/').filter(Boolean);
@@ -378,15 +431,15 @@ export class StagingWorkspace {
     return destPath;
   }
 
-  async applyChanges({ approved = false, dryRun = false, includeDependencies = false } = {}) {
+  async applyChanges({ approved = false, dryRun = false, includeDependencies = false, allowEnvCreate = false } = {}) {
     const diff = await this.computeDiff();
 
     if (dryRun) {
-      return { applied: false, dryRun: true, diff };
+      return { applied: false, dryRun: true, diff, skippedSensitive: [] };
     }
 
     if (!approved) {
-      return { applied: false, reason: 'APPROVAL_REQUIRED', diff };
+      return { applied: false, reason: 'APPROVAL_REQUIRED', diff, skippedSensitive: [] };
     }
 
     if (diff.unsafeSymlinks.length > 0) {
@@ -394,15 +447,44 @@ export class StagingWorkspace {
     }
 
     if (!diff.hasChanges) {
-      return { applied: false, reason: 'NO_CHANGES', diff };
+      return { applied: false, reason: 'NO_CHANGES', diff, skippedSensitive: [] };
     }
 
-    const rollbackId = `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomBytes(4).toString('hex')}`;
-    const rollbackDir = path.join(this.rollbackRootDir, rollbackId);
-    const backupFilesDir = path.join(rollbackDir, 'files');
-    await fs.mkdir(backupFilesDir, { recursive: true });
+    // Sensitive-path policy: skip (never throw, never silently write), except
+    // one narrow case — creating a brand-new root .env when the original
+    // project has none and the user explicitly consented (allowEnvCreate).
+    // An existing .env (file or symlink) is never overwritten or followed.
+    // .env.local and every other sensitive path stay blocked.
+    const skippedSensitive = [];
+    let envCreateAllowed = false;
+    if (!this.includeSensitive && diff.added.includes('.env')) {
+      const stagedEnv = path.join(this.realStagingPath, '.env');
+      const stagedStat = await fs.lstat(stagedEnv).catch(() => null);
+      const originalStat = await fs.lstat(path.join(this.realProjectPath, '.env')).catch(() => null);
+      if (!stagedStat || !stagedStat.isFile()) {
+        skippedSensitive.push({ path: '.env', reason: 'staging .env is not a regular file (symlinks are never applied)' });
+      } else if (originalStat) {
+        skippedSensitive.push({ path: '.env', reason: 'original project already has a .env — it is never overwritten' });
+      } else if (!allowEnvCreate) {
+        skippedSensitive.push({ path: '.env', reason: 'creating a new .env needs explicit consent (--allow-env-create or the extra prompt); --yes alone is not enough' });
+      } else {
+        envCreateAllowed = true;
+      }
+    }
+    const isSkippedSensitive = (relPath) => {
+      if (this.includeSensitive || !isSensitiveWorkspacePath(relPath)) return false;
+      if (relPath === '.env' && envCreateAllowed) return false;
+      if (!skippedSensitive.some((x) => x.path === relPath)) {
+        skippedSensitive.push({ path: relPath, reason: 'sensitive path — DevFix never writes it to the original project' });
+      }
+      return true;
+    };
 
-    const filesToWrite = [...diff.added, ...diff.modified];
+    const appliedAdded = diff.added.filter((f) => !isSkippedSensitive(f));
+    const appliedModified = diff.modified.filter((f) => !isSkippedSensitive(f));
+    const appliedDeleted = diff.deleted.filter((f) => !isSkippedSensitive(f));
+
+    const filesToWrite = [...appliedAdded, ...appliedModified];
     if (includeDependencies && diff.dependencyFilesChanged > 0) {
       const currentManifest = new Map();
       await this._recordManifest(this.realStagingPath, '', currentManifest);
@@ -416,26 +498,39 @@ export class StagingWorkspace {
       }
     }
 
+    if (filesToWrite.length === 0 && appliedDeleted.length === 0) {
+      return { applied: false, reason: 'ONLY_SENSITIVE_SKIPPED', diff, skippedSensitive };
+    }
+
+    const rollbackId = `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomBytes(4).toString('hex')}`;
+    const rollbackDir = path.join(this.rollbackRootDir, rollbackId);
+    const backupFilesDir = path.join(rollbackDir, 'files');
+    await fs.mkdir(backupFilesDir, { recursive: true });
+
     const rollbackManifest = {
       rollbackId,
       timestamp: new Date().toISOString(),
       projectPath: this.realProjectPath,
       status: 'INITIALIZING',
-      added: [...diff.added],
+      // Only files actually written are added below, after each successful
+      // write. Listing planned adds up front would let a partial-failure
+      // rollback delete a file someone else created meanwhile (e.g. .env).
+      added: [],
       modified: [],
       deleted: [],
       modes: {},
+      skippedSensitive,
     };
 
     // 1. Back up existing files before mutating anything
-    for (const relPath of [...diff.modified, ...diff.deleted]) {
+    for (const relPath of [...appliedModified, ...appliedDeleted]) {
       const origPath = await this._resolveSafeProjectTarget(relPath);
       const lstat = await fs.lstat(origPath);
       const backupDest = path.join(backupFilesDir, ...relPath.split('/'));
       await fs.mkdir(path.dirname(backupDest), { recursive: true });
       await fs.copyFile(origPath, backupDest);
       rollbackManifest.modes[relPath] = lstat.mode & 0o777;
-      if (diff.modified.includes(relPath)) {
+      if (appliedModified.includes(relPath)) {
         rollbackManifest.modified.push(relPath);
       } else {
         rollbackManifest.deleted.push(relPath);
@@ -451,20 +546,57 @@ export class StagingWorkspace {
       'utf-8'
     );
 
+    const writtenFiles = [];
     try {
-      // 2. Apply added and modified files atomically
-      for (const relPath of filesToWrite) {
+      // 2. Apply added and modified files atomically (.env last, re-checked)
+      const orderedWrites = [...filesToWrite].sort((a, b) => (a === '.env' ? 1 : 0) - (b === '.env' ? 1 : 0));
+      for (const relPath of orderedWrites) {
         const stagedSrc = path.join(this.realStagingPath, ...relPath.split('/'));
         const stagedStat = await fs.lstat(stagedSrc);
         if (stagedStat.isSymbolicLink()) continue;
 
-        const destPath = await this._resolveSafeProjectTarget(relPath);
+        const isEnvCreate = relPath === '.env' && envCreateAllowed;
+        const destPath = await this._resolveSafeProjectTarget(relPath, { allowEnvCreate: isEnvCreate });
+        if (isEnvCreate) {
+          // Re-check right before writing: never overwrite an .env that appeared meanwhile.
+          const appeared = await fs.lstat(destPath).catch(() => null);
+          if (appeared) {
+            skippedSensitive.push({ path: '.env', reason: 'a .env appeared in the original project during apply — left untouched' });
+            rollbackManifest.added = rollbackManifest.added.filter((f) => f !== '.env');
+            continue;
+          }
+        }
         const tmpDest = path.join(path.dirname(destPath), `.devfix-tmp-${randomBytes(4).toString('hex')}`);
-        await fs.copyFile(stagedSrc, tmpDest);
-        await fs.chmod(tmpDest, stagedStat.mode & 0o777);
-        await fs.rename(tmpDest, destPath);
+        if (isEnvCreate) {
+          // Create the tmp file exclusively at mode 0600 from the first byte
+          // (never a world-readable window), then hard-link it into place:
+          // link() fails with EEXIST instead of overwriting, so a .env
+          // created concurrently is never clobbered.
+          const handle = await fs.open(tmpDest, 'wx', 0o600);
+          try {
+            await handle.writeFile(await fs.readFile(stagedSrc));
+          } finally {
+            await handle.close();
+          }
+          try {
+            await fs.link(tmpDest, destPath);
+          } catch (linkErr) {
+            await fs.rm(tmpDest, { force: true }).catch(() => {});
+            if (linkErr.code === 'EEXIST') {
+              skippedSensitive.push({ path: '.env', reason: 'a .env appeared in the original project during apply — left untouched' });
+              continue;
+            }
+            throw linkErr;
+          }
+          await fs.rm(tmpDest, { force: true });
+        } else {
+          await fs.copyFile(stagedSrc, tmpDest);
+          await fs.chmod(tmpDest, stagedStat.mode & 0o777);
+          await fs.rename(tmpDest, destPath);
+        }
+        writtenFiles.push(relPath);
 
-        if (diff.added.includes(relPath) || !rollbackManifest.modified.includes(relPath)) {
+        if (appliedAdded.includes(relPath) || !rollbackManifest.modified.includes(relPath)) {
           if (!rollbackManifest.added.includes(relPath)) {
             rollbackManifest.added.push(relPath);
           }
@@ -472,21 +604,22 @@ export class StagingWorkspace {
       }
 
       // 3. Apply deletions (only files that were present in baselineManifest)
-      for (const relPath of diff.deleted) {
+      for (const relPath of appliedDeleted) {
         const destPath = await this._resolveSafeProjectTarget(relPath);
         await fs.rm(destPath, { recursive: true, force: true });
       }
 
       rollbackManifest.status = 'APPLIED';
       rollbackManifest.diffSummary = {
-        added: diff.added.length,
-        modified: diff.modified.length,
-        deleted: diff.deleted.length,
+        added: appliedAdded.length,
+        modified: appliedModified.length,
+        deleted: appliedDeleted.length,
       };
+      rollbackManifest.skippedSensitive = skippedSensitive;
       rollbackManifest.appliedHashes = {};
-      for (const relPath of [...diff.added, ...diff.modified]) {
+      for (const relPath of writtenFiles) {
         try {
-          const destPath = await this._resolveSafeProjectTarget(relPath);
+          const destPath = await this._resolveSafeProjectTarget(relPath, { allowEnvCreate: relPath === '.env' && envCreateAllowed });
           rollbackManifest.appliedHashes[relPath] = await hashFile(destPath);
         } catch {
           // ignore hash errors if file was removed in interim
@@ -498,6 +631,7 @@ export class StagingWorkspace {
         'utf-8'
       );
     } catch (writeErr) {
+      rollbackManifest.skippedSensitive = skippedSensitive;
       rollbackManifest.status = 'PARTIAL_FAILURE';
       rollbackManifest.error = writeErr.message;
       await fs.writeFile(
@@ -523,6 +657,7 @@ export class StagingWorkspace {
       rollbackId,
       rollbackDir,
       diff,
+      skippedSensitive,
     };
   }
 
@@ -597,12 +732,16 @@ export class StagingWorkspace {
       }
     }
 
-    // 1. Remove files added during repair
+    // 1. Remove files added during repair. Never remove a directory at an
+    // added path: apply only ever writes files, so a directory there either
+    // pre-existed the repair or was created by the user afterwards.
     for (const relPath of manifest.added || []) {
       const destPath = path.join(realProjectPath, ...relPath.split('/'));
       if (!isPathInside(realProjectPath, destPath)) {
         throw new Error(`Unsafe rollback target path: ${relPath}`);
       }
+      const existing = await fs.lstat(destPath).catch(() => null);
+      if (existing && existing.isDirectory()) continue;
       await fs.rm(destPath, { recursive: true, force: true });
       let parentDir = path.dirname(destPath);
       while (parentDir !== realProjectPath && isPathInside(realProjectPath, parentDir)) {
