@@ -38,7 +38,7 @@ RUN_SCRIPT="$1"
 EXIT_FILE="$2"
 CMD_B64="$3"
 rm -f "$EXIT_FILE"
-printf '%s' "$CMD_B64" | base64 -d > "$RUN_SCRIPT"
+B64D="-d"; printf 'eA==' | base64 -d >/dev/null 2>&1 || B64D="-D"; printf '%s' "$CMD_B64" | base64 $B64D > "$RUN_SCRIPT"
 nohup sh "$RUN_SCRIPT" >/dev/null 2>&1 &
 echo $!
 `;

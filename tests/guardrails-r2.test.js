@@ -400,3 +400,15 @@ test('UX: .env consent prompt is skipped when original already has .env (apply w
   assert.match(src, /existsSync\(path\.join\(absPath, '\.env'\)\)/,
     'consent prompt must check for an existing original .env first');
 });
+
+// ---------- CI fix: test stub must not ship in npm package ----------
+test('CI-1: package.json excludes testStub from published files and CLI loads it dynamically', async () => {
+  const pkg = JSON.parse(await fs.readFile(path.resolve('package.json'), 'utf8'));
+  assert(pkg.files.includes('!src/cli/testStub.js'),
+    'published package must exclude the test-only stub');
+  const cli = await fs.readFile(path.resolve('src/cli/index.js'), 'utf8');
+  assert(!/^import .*testStub/m.test(cli),
+    'CLI must not statically import testStub (absent in production install)');
+  assert(cli.includes("await import('./testStub.js')"),
+    'CLI must dynamically import testStub only for --test-stub');
+});

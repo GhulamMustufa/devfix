@@ -39,7 +39,8 @@ const DISALLOWED_PATTERNS = [
   /^\.git/,
   /\.env/,
   /\.bak$/,
-  /\.tgz$/
+  /\.tgz$/,
+  /testStub\.js$/
 ];
 
 async function runCheck(name, fn) {

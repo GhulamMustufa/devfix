@@ -14,7 +14,8 @@ import { execSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import readline from 'readline/promises';
 import { StagingWorkspace } from '../workspace/Staging.js';
-import { loadTestStub, ScriptedProvider, LocalStubSandbox } from './testStub.js';
+// testStub.js is test-only and excluded from the published npm package;
+// it is loaded dynamically below, only for the hidden --test-stub flag.
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -78,7 +79,7 @@ process.on('SIGINT', () => {
 async function runAgent(sandbox, verifierConfig, spinner, initialFailure, projectContext, isQuiet = false, stub = null) {
   const controller = new AgentController({
     maxIterations: stub?.maxIterations || 15,
-    ...(stub ? { provider: new ScriptedProvider(stub) } : {}),
+    ...(stub ? { provider: new stub.ScriptedProvider(stub) } : {}),
     SandboxClass: class extends DockerSandbox {
       constructor(options) {
         super(options);
@@ -256,7 +257,15 @@ program
     let stub = null;
     if (options.testStub) {
       try {
-        stub = loadTestStub(options.testStub, absPath);
+        let stubModule;
+        try {
+          stubModule = await import('./testStub.js');
+        } catch {
+          throw new Error('--test-stub is only available in a source checkout (test stub is not shipped in the npm package)');
+        }
+        stub = stubModule.loadTestStub(options.testStub, absPath);
+        stub.ScriptedProvider = stubModule.ScriptedProvider;
+        stub.LocalStubSandbox = stubModule.LocalStubSandbox;
       } catch (e) {
         if (isJson) {
           console.log(JSON.stringify({ success: false, error: e.message }));
@@ -326,7 +335,7 @@ program
     const spinner = createSpinner('Initializing secure sandbox...', isJson);
     
     const sandbox = stub
-      ? new LocalStubSandbox({
+      ? new stub.LocalStubSandbox({
           hostMountPath: stagingInfo.stagingPath,
           defaultTimeout: stub.defaultTimeoutMs || 10000,
         })

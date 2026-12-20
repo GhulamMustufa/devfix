@@ -799,3 +799,24 @@ test('A6b: fix with no args mentions missing project', async (t) => {
   assert.notStrictEqual(res.code, 0, res.stdout + res.stderr);
   assert(/missing.*project/i.test(res.stdout + res.stderr), 'error should mention missing project: ' + res.stdout + res.stderr);
 });
+
+test('D5: tools work when staging mount path is a symlink (macOS /var -> /private/var)', async (t) => {
+  const { tmpRoot, projectDir } = await makeProject(t);
+  const linkDir = path.join(tmpRoot, 'link-to-project');
+  await fs.symlink(projectDir, linkDir, 'dir');
+  const registry = new ToolRegistry(new LocalStubSandbox({ hostMountPath: linkDir }));
+  const read = await registry.executeTool('read_file', { filepath: 'index.js' });
+  assert.strictEqual(read.success, true, read.responseStr);
+  const patch = await registry.executeTool('patch_file', {
+    filepath: 'index.js', start_line: 1, end_line: 1, replacement: 'console.log("fixed");',
+  });
+  assert.strictEqual(patch.success, true, patch.responseStr);
+  assert.strictEqual(await indexContent(projectDir), 'console.log("fixed");\n');
+  // Escape through a symlinked file must still be blocked.
+  const outside = path.join(tmpRoot, 'outside.txt');
+  await fs.writeFile(outside, 'OUTSIDE\n', 'utf8');
+  await fs.symlink(outside, path.join(projectDir, 'evil.txt'));
+  const escape = await registry.executeTool('read_file', { filepath: 'evil.txt' });
+  assert.strictEqual(escape.success, false, 'symlink escape must stay blocked');
+  assert(!String(escape.responseStr).includes('OUTSIDE'));
+});

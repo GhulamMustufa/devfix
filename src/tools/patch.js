@@ -6,7 +6,25 @@ START_LINE="$2"
 END_LINE="$3"
 REPL_B64="$4"
 
-REAL=$(readlink -f "$TARGET" 2>/dev/null || true)
+# Portable realpath: GNU readlink -f where available, else resolve the
+# symlink chain + physical directory by hand (BSD/macOS has no readlink -f
+# on older releases, and stat/base64 flags differ too).
+resolve_real() {
+  _p="$1"
+  _r=$(readlink -f "$_p" 2>/dev/null || true)
+  if [ -n "$_r" ]; then echo "$_r"; return; fi
+  while [ -L "$_p" ]; do
+    _link=$(readlink "$_p")
+    case "$_link" in
+      /*) _p="$_link" ;;
+      *) _p="$(dirname "$_p")/$_link" ;;
+    esac
+  done
+  _dir=$(cd "$(dirname "$_p")" 2>/dev/null && pwd -P) || { echo ""; return; }
+  echo "$_dir/$(basename "$_p")"
+}
+
+REAL=$(resolve_real "$TARGET")
 if [ -z "$REAL" ]; then
   echo "FILE_NOT_FOUND" >&2
   exit 1
@@ -31,7 +49,7 @@ elif [ "$START_LINE" -gt "$TOTAL_LINES" ]; then
   exit 1
 fi
 
-PERMS=$(stat -c %a "$REAL" 2>/dev/null || echo "644")
+PERMS=$(stat -c %a "$REAL" 2>/dev/null || stat -f %Lp "$REAL" 2>/dev/null || echo "644")
 REPL_FILE=$(mktemp /tmp/devfix_repl_XXXXXX)
 OUT_FILE=$(mktemp /tmp/devfix_out_XXXXXX)
 cleanup() {
@@ -39,7 +57,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-printf '%s' "$REPL_B64" | base64 -d > "$REPL_FILE"
+B64D="-d"; printf 'eA==' | base64 -d >/dev/null 2>&1 || B64D="-D"
+printf '%s' "$REPL_B64" | base64 $B64D > "$REPL_FILE"
 
 awk -v start="$START_LINE" -v end="$END_LINE" -v rfile="$REPL_FILE" '
 BEGIN {

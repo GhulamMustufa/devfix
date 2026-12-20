@@ -89,7 +89,10 @@ export class ScriptedProvider {
 export class LocalStubSandbox {
   constructor({ hostMountPath, defaultTimeout = 10000 } = {}) {
     this.name = 'test-stub-sandbox';
-    this.hostMountPath = hostMountPath;
+    // Resolve symlinks (macOS /var -> /private/var) so the /app escape
+    // check in tool scripts compares real paths on both sides.
+    try { this.hostMountPath = fs.realpathSync(hostMountPath); }
+    catch { this.hostMountPath = hostMountPath; }
     this.defaultTimeout = defaultTimeout;
   }
 

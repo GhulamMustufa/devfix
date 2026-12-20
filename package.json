@@ -9,6 +9,7 @@
   "files": [
     "bin",
     "src",
+    "!src/cli/testStub.js",
     "README.md",
     "LICENSE",
     "CHANGELOG.md"
