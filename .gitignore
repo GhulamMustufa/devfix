@@ -42,3 +42,5 @@ docs/.vitepress/dist/
 # Backup & generated archives
 *.bak
 *.tgz
+/*.pdf
+/*.pdf
