@@ -65,5 +65,5 @@ All notable engineering changes to DevFix on the improvement track (`improve/pro
 - New test suites: `tests/provider.test.js`, `tests/security.test.js`, and `tests/workspace.test.js`.
 
 ## [1.0.2] - Baseline
-- Initial open-source DevFix CLI release (`main` at commit `fae4507`). Audited in Phase 0 (`DEVFIX_*_AUDIT.md`, `DEVFIX_PROJECT_EXPLANATION.md`, `DEVFIX_IMPROVEMENT_ROADMAP.md`, `DEVFIX_BASELINE_TEST_REPORT.md`).
+- Initial open-source DevFix CLI release (`main` at commit `fae4507`). Audited in Phase 0 (architecture, security, roadmap and baseline test reports).
 
