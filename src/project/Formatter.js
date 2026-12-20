@@ -71,7 +71,9 @@ export class ProjectFormatter {
     out += `  ${context.sandbox}\n\n`;
 
     out += chalk.bold('Status:\n');
-    out += `  READY\n`;
+    const status = context.status
+      || (context.language !== 'Unknown' && context.runtime !== 'Unknown' ? 'READY' : 'UNKNOWN');
+    out += status === 'READY' ? '  READY\n' : '  UNKNOWN (not ready — no recognized project stack)\n';
 
     return out;
   }

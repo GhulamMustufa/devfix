@@ -46,11 +46,11 @@ To see the DevFix agent fully succeed using its Deterministic Verifier Sandbox, 
 npm run start -- demo DEV-02
 ```
 
-*Expected Output:* You will see the agent's internal thought process streamed to your terminal. It will spawn a Docker container, realize an environment variable is missing, create a `.env` file, re-run the build, and successfully exit once it mathematically proves the fix worked.
+*Expected Output:* You will see the agent's internal thought process streamed to your terminal. It will spawn a Docker container, realize an environment variable is missing, create a `.env` file, re-run the build, and successfully exit once your verify command passes.
 
 ### Running the Full Benchmark Evaluation
 
-To reproduce our full 80% recovery rate claim across all 10 complex cases, run the complete benchmark suite:
+To run the complete benchmark suite yourself and see your own recovery rate (the latest artifact-backed run in this repo passed 3 of 5 cases, DEV-01–DEV-05):
 
 ```bash
 npm run start -- benchmark

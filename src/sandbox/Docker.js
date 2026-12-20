@@ -23,6 +23,20 @@ function cleanupAll() {
 
 process.on('exit', cleanupAll);
 
+function validateSandboxUser(user) {
+  const raw = String(user).trim();
+  const [uid, gid] = raw.split(':');
+  if (uid === '0' || uid.toLowerCase() === 'root' || (gid !== undefined && (gid === '0' || gid.toLowerCase() === 'root'))) {
+    throw new Error(`Sandbox user must be non-root (got '${raw}').`);
+  }
+  return raw;
+}
+
+function isInsideOrEqual(parent, target) {
+  const rel = path.relative(parent, target);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
 function resolveDefaultUser() {
   if (process.platform === 'linux' && typeof process.getuid === 'function' && process.getuid() !== 0) {
     return `${process.getuid()}:${process.getgid()}`;
@@ -46,16 +60,43 @@ class DockerSandbox {
     this.defaultTimeout = options.defaultTimeout || 10000;
     this.hostMountPath = options.hostMountPath || null;
     this.allowNetwork = Boolean(options.allowNetwork);
-    this.user = options.user || resolveDefaultUser();
+    this.user = validateSandboxUser(options.user ?? resolveDefaultUser());
   }
 
   async _validateHostMountPath() {
     if (!this.hostMountPath) return null;
 
     const absPath = path.resolve(this.hostMountPath);
-    if (absPath.includes('docker.sock')) {
-      throw new Error('Mounting the Docker socket is prohibited.');
-    }
+    const home = path.resolve(os.homedir());
+    // Sensitive subtrees under $HOME are refused even if they do not exist
+    // yet, so the check cannot be dodged by a not-yet-created path.
+    const sensitiveSubtrees = ['.ssh', '.aws', '.gnupg', '.kube', path.join('.config', 'gcloud')]
+      .map((rel) => path.join(home, rel));
+
+    const refuse = (candidate) => {
+      if (path.basename(candidate) === 'docker.sock' || candidate.includes('docker.sock')) {
+        throw new Error('Mounting the Docker socket is prohibited.');
+      }
+      if (candidate === '/') {
+        throw new Error('Cannot mount root directory /');
+      }
+      if (candidate === '/etc' || candidate === '/home') {
+        throw new Error(`Refusing to mount sensitive system directory ${candidate}`);
+      }
+      // $HOME itself, or any parent of $HOME (mounting it would expose home wholesale).
+      if (isInsideOrEqual(candidate, home)) {
+        throw new Error('Cannot mount user home directory wholesale');
+      }
+      for (const sensitive of sensitiveSubtrees) {
+        if (isInsideOrEqual(sensitive, candidate)) {
+          throw new Error(`Refusing to mount sensitive directory ${candidate}`);
+        }
+      }
+    };
+
+    // Lexical check first (covers nonexistent sensitive paths), then the
+    // realpath check (covers symlinks pointing at sensitive targets).
+    refuse(absPath);
 
     const stat = await fs.promises.stat(absPath);
     if (!stat.isDirectory()) {
@@ -63,15 +104,20 @@ class DockerSandbox {
     }
 
     const realPath = await fs.promises.realpath(absPath);
-    if (realPath === '/') {
-      throw new Error('Cannot mount root directory /');
+    let realHome = home;
+    try { realHome = await fs.promises.realpath(home); } catch { /* keep lexical */ }
+    if (realHome !== home) {
+      // Re-check sensitive subtrees against the real home location.
+      for (const rel of ['.ssh', '.aws', '.gnupg', '.kube', path.join('.config', 'gcloud')]) {
+        if (isInsideOrEqual(path.join(realHome, rel), realPath)) {
+          throw new Error(`Refusing to mount sensitive directory ${realPath}`);
+        }
+      }
+      if (isInsideOrEqual(realPath, realHome)) {
+        throw new Error('Cannot mount user home directory wholesale');
+      }
     }
-    if (realPath === await fs.promises.realpath(os.homedir())) {
-      throw new Error('Cannot mount user home directory wholesale');
-    }
-    if (realPath.includes('docker.sock')) {
-      throw new Error('Mounting the Docker socket is prohibited.');
-    }
+    refuse(realPath);
     return realPath;
   }
 

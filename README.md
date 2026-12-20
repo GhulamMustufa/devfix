@@ -1,13 +1,12 @@
 <div align="center">
   <img src="https://raw.githubusercontent.com/GhulamMustufa/devfix/main/docs/public/ascii-banner.png" alt="DevFix Terminal Banner" width="450" />
-  <p><strong>The open-source autonomous troubleshooter that diagnoses, patches, and verifies broken local development environments.</strong></p>
+  <p><strong>Cloned a repo and it won't run? DevFix finds why, patches it in a safe sandbox, and proves the fix with your own test command — you approve the diff before anything changes.</strong></p>
   
   <p>
     <a href="https://www.npmjs.com/package/devfix"><img src="https://img.shields.io/npm/v/devfix?style=flat-square&color=blue" alt="npm version" /></a>
     <a href="https://devfix.ghulam-mustafa.com"><img src="https://img.shields.io/badge/docs-devfix.ghulam--mustafa.com-blue?style=flat-square" alt="Documentation" /></a>
     <a href="https://github.com/GhulamMustufa/devfix/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="License" /></a>
     <img src="https://img.shields.io/badge/node-%3E%3D20.0.0-brightgreen?style=flat-square" alt="Node Version" />
-    <img src="https://img.shields.io/badge/tests-133%20passing-success?style=flat-square" alt="Tests" />
   </p>
 </div>
 
@@ -19,15 +18,17 @@ Every developer knows the pain: you clone a project, run `npm test` or `pytest`,
 
 Traditional AI chatbots don't solve this because they only **guess from text**. You're stuck copying and pasting stack traces back and forth in an endless loop.
 
-**DevFix fixes the environment for you.**
+**DevFix helps you repair it safely.**
 
-DevFix is an autonomous troubleshooter. You point it at a broken folder and give it your test command (like `npm test` or `pytest`). DevFix automatically figures out your setup, creates a safe temporary workspace, investigates the crash inside a secure Docker container, patches the broken files, and **proves the fix works using your actual test command**.
+Best fit today: **Node.js / Next.js projects first, Python also supported** — for example a freelancer or agency taking over a client repo that will not run. You point DevFix at the broken folder and give it your test command (like `npm test` or `pytest`). It copies the project to a staging folder, investigates inside a Docker sandbox, patches files there, and **only claims success when your test command passes**. Then it shows you the diff. Nothing is written back until you approve.
+
+Honest limits: `devfix fix` needs **Docker running** and **your own LLM API key** (or local Ollama). Start read-only with `devfix inspect .` and `devfix doctor` — those need neither. Windows is not yet tested.
 
 ---
 
 ## 🏗️ System Flow & Architecture
 
-DevFix operates in a safe, predictable loop. It **never** touches your actual project files while diagnosing.
+DevFix operates in a safe, predictable loop. Your actual project files are **not modified during diagnosis** — repairs happen in a staging copy, and write-back needs your approval.
 
 ```mermaid
 flowchart TD
@@ -65,11 +66,11 @@ flowchart TD
 ## ✨ Why DevFix is Different
 
 1. **Objective Proof, Not AI Hallucinations:** Most AI tools guess. DevFix runs your real test command (`npm test`, `pytest`, `npm run build`). It only claims success when your tests genuinely pass with an exit code of `0`.
-2. **100% Safe (Non-Destructive):** Repairs run in a disposable staging copy. Your original code is never modified until you inspect the diff and type `y`.
-3. **One-Command Rollback:** If you ever want to undo a fix, run `devfix rollback`. Your project instantly returns to its exact previous state.
+2. **Non-Destructive by Design:** Repairs run in a disposable staging copy. The diff is shown **before** the approval prompt, and your original code is not modified until you type `y`. Creating a new `.env` needs separate consent (`--allow-env-create` or an extra prompt) — an existing `.env` is never overwritten.
+3. **One-Command Rollback:** A snapshot is saved before write-back. Run `devfix rollback` to undo the files DevFix changed.
 4. **Hardened Docker Security:** Sandboxes run with zero root permissions, dropped system capabilities (`--cap-drop=ALL`), and disabled network (`--network=none` by default) to keep your machine safe.
-5. **Universal Secret Protection:** API keys, database passwords, and tokens are automatically scrubbed from prompts, logs, and trajectories.
-6. **Multi-Model Support:** Works out-of-the-box with **Google Gemini**, **DeepSeek**, **OpenAI**, **Groq**, or **100% free offline models** using **Ollama** on your Mac/Linux machine.
+5. **Secret Handling:** `.env` / `.env.*` (except templates like `.env.example`), `.git`, `.ssh`, `.aws`, private keys (`.pem`/`.key`/`.p12`/`.pfx`), `.npmrc`/`.netrc`, and credential JSON files are excluded from staging and blocked from the agent's file tools. Known token formats are redacted from prompts and logs. This reduces risk; it is not a guarantee — review the diff before approving.
+6. **Multi-Model Support:** Works out-of-the-box with **Google Gemini**, **DeepSeek**, **OpenAI**, **Groq**, or **free offline models** using **Ollama** on your Mac/Linux machine.
 
 ---
 
@@ -77,11 +78,16 @@ flowchart TD
 
 ### 1. Installation
 
-Install DevFix globally with npm:
+For the latest code, install from GitHub (this repo is version 1.1.0):
 
 ```bash
-npm install -g devfix
+git clone https://github.com/GhulamMustufa/devfix.git
+cd devfix
+npm install
+npm link   # makes the `devfix` command available
 ```
+
+> **npm note:** the npm package may lag this repo. The last version verified in this repo's own reports was `1.0.2` (2026-11-12); `1.1.0` in this repo has not been published to npm yet. So `npm install -g devfix` / `npx devfix` may give you the older version until the next publish. Check `devfix --version` after installing.
 
 Check that your system has Node.js and Docker ready:
 
@@ -175,15 +181,17 @@ DevFix includes 10 reproducible benchmark scenarios (`DEV-01` to `DEV-10`) repre
 | Case ID | Scenario | What Broke | How DevFix Solves It |
 |---|---|---|---|
 | **DEV-01** | Missing OS Library | Build fails: missing system compiler tool | Installs missing package in container |
-| **DEV-02** | Missing Configuration | Crash: `Missing DATABASE_URL` | Inspects `.env.example` and scaffolds `.env` |
-| **DEV-03** | Port Conflict | Crash: `EADDRINUSE: 3000` | Rebinds port or cleans up zombie process |
+| **DEV-02** | Missing Configuration | Crash: `Missing DATABASE_URL` | Scaffolds a new `.env` in staging; writing it to your project needs your explicit consent |
+| **DEV-03** | Port Conflict | Crash: `EADDRINUSE :::8080` | Changes the app port or deals with the process already using 8080 |
 | **DEV-04** | Line Ending Mismatch | Shell script fails: Windows `CRLF` syntax | Strips carriage returns and fixes interpreter |
 | **DEV-05** | TypeScript Compiler Error | Build fails: Missing types and compiler config | Installs types and corrects tsconfig |
 | **DEV-06** | Missing Dependency | Crash: `Cannot find module 'cors'` | Adds missing dependency to package.json |
-| **DEV-07** | Configuration Formatting | Crash: Invalid configuration structure | Rewrites configuration file cleanly |
-| **DEV-08** | Export Typo | Crash: `TypeError: math.Add is not a function` | Finds and fixes the case-sensitive typo |
+| **DEV-07** | Missing Runtime Config | Crash: `API_KEY is missing` (key sits in `.env.test`, app reads `.env`) | Finds the misplaced config and fixes how the app loads it |
+| **DEV-08** | Export Typo | Crash: `TypeError: add is not a function` (module exports `Add`, code imports `add`) | Finds and fixes the case-sensitive typo |
 | **DEV-09** | Broken Build Pipeline | Bundler error: Missing asset entrypoint | Re-links asset references in build script |
 | **DEV-10** | Cascading Syntax Errors | Multi-file compiler and syntax crashes | Iteratively patches each error sequentially |
+
+The latest artifact-backed run in this repo (`artifacts/phase-4f/final-summary.json`, DeepSeek `deepseek-chat`) passed **3 of 5 cases (DEV-01–DEV-05)**. DEV-01 and DEV-03 hit the iteration limit in that run. Older hackathon-era numbers are kept only in the labelled historical archive and are not current claims. Your results will vary by model and project — run the benchmark yourself and check the raw logs.
 
 Try running any case as an interactive demo:
 
@@ -196,10 +204,10 @@ devfix demo DEV-02
 ## 🔒 Security First
 
 DevFix is designed from the ground up to protect your workstation:
-* **No Direct Mounts:** Containers never mount your project as writable.
+* **Original Folder Not Mounted Writable:** The container mounts only the staging copy (writable, so it can patch and test). Your original project folder is not mounted into the container.
 * **Network Disabled by Default:** Containers run with `--network=none` unless `--allow-network` is provided.
 * **Non-Root Execution:** Sandboxes run under unprivileged user `1000:1000` with dropped capabilities (`--cap-drop=ALL`).
-* **Secrets Stay Secret:** `.env`, `.git`, AWS credentials, and SSH keys are blocked from the AI's tools and logs.
+* **Sensitive Files Excluded:** `.env` / `.env.*` (except templates), `.git`, `.ssh`, `.aws`, private keys, and credential files are excluded from staging and blocked from the agent's file tools; known token formats are redacted from prompts/logs.
 
 For our full security specifications, visit [Security Documentation](https://devfix.ghulam-mustafa.com/security).
 
@@ -231,8 +239,8 @@ cd devfix
 # Install dependencies
 npm install
 
-# Run unit test suites
-npm test
+# Run unit test suites (Docker/e2e suites are separate: npm run test:docker, npm run test:e2e)
+npm run test:unit
 
 # Build documentation
 npm run docs:build

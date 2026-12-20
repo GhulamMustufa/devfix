@@ -88,6 +88,6 @@ graph TD
 - Verifier outputs are sanitized with `Redactor.js` before reaching the LLM or telemetry.
 
 ### Telemetry & Redaction (`src/telemetry/` & `src/security/`)
-- **`Redactor.js`:** Universal credential scrubbing (API keys, bearer tokens, passwords, private keys, `.env` assignments).
+- **`Redactor.js`:** Scrubbing of known credential formats (API keys, bearer tokens, passwords, private keys, `.env` assignments).
 - **`Logger.js`:** Records run telemetry and markdown trajectories to disk. Honors `DEVFIX_TELEMETRY=0`, `DO_NOT_TRACK=1`, and `--no-telemetry`. Fails gracefully without breaking repairs.
 - **`Trajectory.js`:** Generates clean, human-readable markdown summaries of investigation steps.

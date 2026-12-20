@@ -34,7 +34,9 @@ function normalizeToolCall(name, argsString) {
 
 export class AgentController {
   constructor(config = {}) {
-    this.provider = new LLMProvider(config);
+    // Dependency injection for testability: a scripted provider may be
+    // supplied (tests only); otherwise the real LLM provider is built.
+    this.provider = config.provider || new LLMProvider(config);
     this.maxIterations = config.maxIterations || 15;
     this.isCancelled = false;
     

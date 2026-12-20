@@ -3,8 +3,8 @@ layout: home
 
 hero:
   name: "DevFix"
-  text: "Autonomous Environment Recovery"
-  tagline: The open-source AI agent that detects, diagnoses, and fixes broken local development environments.
+  text: "Safe Repo Repair"
+  tagline: Cloned a repo and it won't run? DevFix finds why, patches it in a safe sandbox, and proves the fix with your own test command — you approve the diff before anything changes.
   actions:
     - theme: brand
       text: Quick Start
@@ -40,7 +40,7 @@ features:
   </div>
 </div>
 
-DevFix is an AI-powered developer tool designed to eliminate the headache of broken local development environments.
+DevFix is an AI-powered developer tool for repairing broken local setups — Node.js/Next.js first, Python also supported. `fix` needs Docker running and your own LLM API key (or local Ollama); `inspect` and `doctor` are read-only first steps.
 
 ```bash
 # Diagnose and fix a project with deterministic verification
@@ -57,7 +57,7 @@ When a project refuses to build, dependencies conflict, or native configurations
 3. **Isolate:** Spawns a hardened Docker container (`--user 1000:1000`, `--cap-drop=ALL`, `--network=none`).
 4. **Repair:** The AI agent diagnoses errors, patches files, and tests hypotheses.
 5. **Verify:** External verifiers prove success before declaring the issue resolved.
-6. **Review & Rollback:** Presents a unified diff for developer confirmation and creates pre-commit snapshots for instant rollback (`devfix rollback`).
+6. **Review & Rollback:** Shows the diff before you approve, saves a snapshot before write-back, and supports rollback (`devfix rollback`).
 
 ## Open Source & Evolving
 

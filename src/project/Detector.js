@@ -58,6 +58,19 @@ export class ProjectDetector {
       context.evidence.push('No recognized project indicators found.');
     }
 
+    // A malformed package.json caps confidence: the stack guess may be
+    // right, but the project metadata could not actually be read.
+    if (context._packageJsonMalformed) {
+      delete context._packageJsonMalformed;
+      if (context.confidence === CONFIDENCE.HIGH) context.confidence = CONFIDENCE.MEDIUM;
+      context.conflicts.push('package.json is malformed and could not be parsed');
+    }
+
+    context.status =
+      context.language !== LANGUAGES.UNKNOWN && context.runtime !== RUNTIMES.UNKNOWN
+        ? 'READY'
+        : 'UNKNOWN';
+
     return context;
   }
 
@@ -132,6 +145,7 @@ export class ProjectDetector {
           context.evidence.push(`Found workspaces configuration in package.json: ${JSON.stringify(context.workspaces)}`);
         }
       } catch (e) {
+        context._packageJsonMalformed = true;
         context.evidence.push('package.json exists but could not be parsed as JSON');
       }
     }

@@ -1,13 +1,13 @@
 # Roadmap & Future Scope
 
-DevFix was originally born as a highly successful hackathon project, achieving an 80% autonomous recovery rate on severely broken environments. We are now evolving it into a production-grade developer tool.
+DevFix started as a hackathon project. Hackathon-era results are kept in the labelled historical archive; the latest artifact-backed run in this repo passed 3 of 5 cases (DEV-01–DEV-05, DeepSeek). We are now evolving it into a reliable developer tool, Node.js/Next.js first.
 
 ## Current Capabilities
-- **Language Agnostic Detection:** Full support for Node.js (npm, yarn, pnpm, bun, corepack), TypeScript, and Python (pip, uv, poetry, pipenv, conda).
+- **Detection:** Node.js (npm, yarn, pnpm, bun, corepack), TypeScript, and Python (pip, uv, poetry, pipenv, conda) signals. Detection is wider than what the sandbox images can run — check the honest limits in the README.
 - **Secure Sandboxing:** Automatic Docker containment with non-root permissions and dropped capabilities.
 - **Autonomous Recovery:** Capable of diagnosing stack traces, patching files, and managing dependencies.
 - **Deterministic Verification:** Verifies success using real test suites (`npm test`, `pytest`) and multi-check pipelines.
-- **Instant Rollback:** Safe pre-commit snapshots with `devfix rollback`.
+- **Rollback:** Pre-apply snapshots with `devfix rollback`.
 
 ## Coming Soon
 

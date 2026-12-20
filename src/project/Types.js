@@ -63,6 +63,7 @@ export function createEmptyProjectContext() {
     files: [],
     evidence: [],
     confidence: CONFIDENCE.LOW,
+    status: 'UNKNOWN',
     dockerImage: DEFAULT_DOCKER_IMAGES.NODE_DEFAULT,
     sandbox: 'Docker',
   };

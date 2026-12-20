@@ -41,12 +41,12 @@ export class TelemetryLogger {
         ...scrubbed,
       };
 
-      await fs.promises.writeFile(filePath, JSON.stringify(finalRecord, null, 2), 'utf-8');
+      await fs.promises.writeFile(filePath, JSON.stringify(finalRecord, null, 2), { encoding: 'utf-8', mode: 0o600 });
 
       // Generate and save markdown trajectory
       const mdContent = TrajectoryGenerator.generateMarkdown(finalRecord);
       const mdFilePath = path.join(this.outDir, `${timestamp}-${runId}.md`);
-      await fs.promises.writeFile(mdFilePath, mdContent, 'utf-8');
+      await fs.promises.writeFile(mdFilePath, mdContent, { encoding: 'utf-8', mode: 0o600 });
 
       return { json: filePath, md: mdFilePath, runId };
     } catch (err) {

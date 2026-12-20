@@ -4,11 +4,11 @@ DevFix ships with an integrated benchmark suite to evaluate the agent's ability 
 
 ## Official Benchmark Report
 
-Below is a snapshot of the DevFix agent successfully diagnosing and repairing a local environment without any human intervention. The system provides a detailed report on iterations, time, tool reliability, and token usage.
+Honest current evidence: The latest artifact-backed run in this repo (`artifacts/phase-4f/final-summary.json`, DeepSeek `deepseek-chat`) passed **3 of 5 cases (DEV-01–DEV-05)**. DEV-01 and DEV-03 hit the iteration limit in that run. Older hackathon-era numbers are kept only in the labelled historical archive and are not current claims. Your results will vary by model and project — run the benchmark yourself and check the raw logs.
 
 <div style="margin-top: 2rem; margin-bottom: 2rem; display: flex; flex-direction: column; align-items: center;">
   <img src="/benchmark-full.png" alt="DevFix Full Benchmark Suite Results" style="border-radius: 8px; box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1); max-width: 100%; border: 1px solid var(--vp-c-divider);" />
-  <p style="font-size: 0.85em; font-style: italic; color: var(--vp-c-text-2); margin-top: 0.5rem; text-align: center;">An automated run of the complete 10-case DevFix benchmark suite, demonstrating a 70% verified recovery rate across highly diverse configurations.</p>
+  <p style="font-size: 0.85em; font-style: italic; color: var(--vp-c-text-2); margin-top: 0.5rem; text-align: center;">Historical benchmark screenshot. Current artifact-backed result: 3 of 5 cases (DEV-01–DEV-05) in artifacts/phase-4f/final-summary.json.</p>
 </div>
 
 > [!NOTE]
@@ -16,7 +16,7 @@ Below is a snapshot of the DevFix agent successfully diagnosing and repairing a 
 
 ## The 10 Core Benchmark Cases
 
-To ensure DevFix is robust and language-agnostic, the benchmark suite evaluates the agent against a highly diverse set of scenarios ranging from simple typos to complex cascading compiler errors.
+The benchmark suite evaluates the agent against scenarios ranging from simple typos to complex cascading compiler errors. DevFix supports Node.js/TypeScript and Python projects today.
 
 | Case ID | Name | Complexity | Description |
 |---|---|---|---|
@@ -26,7 +26,7 @@ To ensure DevFix is robust and language-agnostic, the benchmark suite evaluates 
 | **DEV-04** | Hidden CRLF Entrypoint | Low | A bash script fails with a `bad interpreter` error due to Windows line endings. Tests the agent's awareness of cross-platform file formatting. |
 | **DEV-05** | Cascading TS Failure | High | A complex TypeScript project is missing compiler dependencies and configuration. Tests multi-step reasoning (install `tsc`, init `tsconfig`, compile). |
 | **DEV-06** | Dependency Missing | Low | Code imports a package (e.g., `cors`) that isn't in `package.json`. Tests standard package manager resolution. |
-| **DEV-07** | Runtime Configuration | Medium | Deeply nested runtime configuration is missing or incorrectly formatted. Tests code-reading and environment injection. |
+| **DEV-07** | Runtime Configuration | Medium | App needs `API_KEY` but the key sits in `.env.test` while the app loads `.env`. Tests finding misplaced config. |
 | **DEV-08** | Module Integration | Low | A CommonJS module exports with a typo (`Add` instead of `add`). Tests fine-grained code editing tools. |
 | **DEV-09** | Build Configuration | High | Webpack/bundler configuration is broken or points to missing entry files. Tests the agent's understanding of modern frontend build pipelines. |
 | **DEV-10** | Cascading Syntax Error | High | Code contains raw syntax errors and missing imports. Tests the agent's ability to parse runtime crash logs and apply sequential code patches. |

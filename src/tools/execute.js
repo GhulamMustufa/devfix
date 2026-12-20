@@ -9,20 +9,28 @@ function createExecuteCommand(sandbox) {
       return { success: false, error: 'Empty command argument.' };
     }
 
-    // Heuristic safety checks inside the container
+    // Heuristic safety checks inside the container. Match against a
+    // slash-normalized copy so /etc//shadow cannot dodge the patterns.
+    const normalizedCmd = cmd.replace(/\/{2,}/g, '/');
     const dangerousPatterns = [
       /(?:^|[;&|\s])rm\s+[^\n;|&]*\s+\/(?:app\/?(?:\*)?|\*)?(?:\s|$|[;|&*])/,
       /rm\s+-[a-zA-Z]*[rR][a-zA-Z]*f?\s+\/(?:app\/?(?:\*)?|\*|\s|$)/,
       /:\s*\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/, // fork bomb
       />\s*\/dev\/(sda|hda|nvme)/,
       /\bmkfs\b/,
-      /\/var\/run\/docker\.sock/,
+      /docker\.sock/,
       /\/etc\/shadow/,
+      // Reading sensitive files with common reader commands
+      /\b(?:cat|base64|head|tail|less|more|strings|xxd|od)\b[^;|&]*(?:\.env(?:\.[A-Za-z0-9_-]+)?|\.npmrc|\.pypirc|\.netrc|id_rsa[A-Za-z0-9_.-]*|id_ed25519[A-Za-z0-9_.-]*|[A-Za-z0-9_./-]*\.pem|token\.json|secrets\.(?:ya?ml|json))\b/,
+      // Dumping the process environment (bare env / printenv).
+      // `env VAR=value cmd` stays allowed.
+      /(?:^|[;&|]\s*)env\s*(?:$|[;|&])/,
+      /(?:^|[;&|]\s*)printenv\b/,
       /\/proc\/[^\s/]+\/environ/,
     ];
 
     for (const pattern of dangerousPatterns) {
-      if (pattern.test(cmd)) {
+      if (pattern.test(normalizedCmd)) {
         return {
           success: false,
           error: 'SAFETY_BLOCKED: Command contains prohibited or destructive patterns.',
